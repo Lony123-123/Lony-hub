@@ -1,74 +1,101 @@
--- F: Bat/Tat | [ ]: Toc do (20-400) | LeftAlt: 300 | WASD/Space/Shift: Di chuyen
-local LP = game:GetService("Players").LocalPlayer
-local RS, UIS = game:GetService("RunService"), game:GetService("UserInputService")
-local SPEED, BURST, SMOOTH, flying, boosting = 190, 300, 0.3, true, false
-local bv, bg, conn, keys, orig = nil, nil, nil, {}, {}
-local map = {[Enum.KeyCode.W]="w",[Enum.KeyCode.S]="s",[Enum.KeyCode.A]="a",[Enum.KeyCode.D]="d",[Enum.KeyCode.Space]="up",[Enum.KeyCode.LeftShift]="down"}
+-- F: Bật/Tắt | [ ]: Tốc độ (20-400) | LeftAlt: Boost | WASD/Space/Shift: Di chuyển
+local Players = game:GetService("Players")
+local RS      = game:GetService("RunService")
+local UIS     = game:GetService("UserInputService")
 
-local function setCollide(char, state)
-	for _, p in ipairs(char:GetDescendants()) do
-		if p:IsA("BasePart") then
-			if not state and orig[p] == nil then orig[p] = p.CanCollide end
-			p.CanCollide = state and (orig[p] ~= nil and orig[p] or p.Name ~= "HumanoidRootPart") or false
-		end
-	end
+local LP = Players.LocalPlayer
+
+local SPEED    = 190
+local BURST    = 300
+local SMOOTH   = 12     -- hệ số làm mượt (theo giây, không theo frame)
+
+local flying   = false
+local boosting = false
+local bv, bg, conn, noclipConn
+local keys, orig = {}, {}
+
+local map = {
+ [Enum.KeyCode.W]         = "w",
+ [Enum.KeyCode.S]         = "s",
+ [Enum.KeyCode.A]         = "a",
+ [Enum.KeyCode.D]         = "d",
+ [Enum.KeyCode.Space]     = "up",
+ [Enum.KeyCode.LeftShift] = "down",
+}
+
+-- NOCLIP
+
+local function noclipPart(p)
+ if not p:IsA("BasePart") then return end
+ if orig[p] == nil then orig[p] = p.CanCollide end
+ p.CanCollide = false
 end
 
+local function noclipAll(char)
+ if not char then return end
+ for _, p in ipairs(char:GetDescendants()) do
+  noclipPart(p)
+ end
+end
+
+local function restoreAll(char)
+ if not char or next(orig) == nil then return end
+ for _, p in ipairs(char:GetDescendants()) do
+  if p:IsA("BasePart") then
+   local o = orig[p]
+   if o == nil then
+    p.CanCollide = (p.Name ~= "HumanoidRootPart")
+   else
+    p.CanCollide = o          -- giữ đúng giá trị gốc (kể cả false)
+   end
+  end
+ end
+ table.clear(orig)
+end
+
+-- FLIGHT
+
 local function teardown()
-	if conn then conn:Disconnect() conn = nil end
-	if bv then bv:Destroy() bv = nil end
-	if bg then bg:Destroy() bg = nil end
-	local c = LP.Character
-	if c then
-		local h = c:FindFirstChildOfClass("Humanoid")
-		if h then h.PlatformStand = false end
-		setCollide(c, true)
-	end
+ flying   = false
+ boosting = false
+ table.clear(keys)
+
+ if conn then conn:Disconnect() conn = nil end
+ if noclipConn then noclipConn:Disconnect() noclipConn = nil end
+ if bv then bv:Destroy() bv = nil end
+ if bg then bg:Destroy() bg = nil end
+
+ local char = LP.Character
+ if char then
+  restoreAll(char)
+  local hum = char:FindFirstChildOfClass("Humanoid")
+  if hum then
+   hum.PlatformStand = false
+   hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+  end
+ end
 end
 
 local function setup(char)
-	local hrp = char and char:WaitForChild("HumanoidRootPart", 10)
-	local hum = char and char:WaitForChild("Humanoid", 10)
-	if not hrp or not hum then return end
-	hum.PlatformStand = true
-	hum:ChangeState(Enum.HumanoidStateType.Physics)
-	if bv then bv:Destroy() end
-	if bg then bg:Destroy() end
-	bv = Instance.new("BodyVelocity", hrp)
-	bv.MaxForce, bv.P, bv.Velocity = Vector3.one * 1e6, 1000, Vector3.zero
-	bg = Instance.new("BodyGyro", hrp)
-	bg.MaxTorque, bg.P, bg.D, bg.CFrame = Vector3.one * 1e6, 3000, 100, hrp.CFrame
-	task.spawn(function() while flying and char.Parent do setCollide(char, false) task.wait(0.1) end end)
-	if conn then return end
-	conn = RS.RenderStepped:Connect(function()
-		if not flying then return end
-		local c = LP.Character
-		local r = c and c:FindFirstChild("HumanoidRootPart")
-		local h = c and c:FindFirstChildOfClass("Humanoid")
-		if not r or not h or h.Health <= 0 then return end
-		if not bv or bv.Parent ~= r then setup(c) return end
-		local cf = workspace.CurrentCamera.CFrame
-		local dir = (keys.w and cf.LookVector or Vector3.zero) - (keys.s and cf.LookVector or Vector3.zero)
-			+ (keys.d and cf.RightVector or Vector3.zero) - (keys.a and cf.RightVector or Vector3.zero)
-			+ (keys.up and Vector3.yAxis or Vector3.zero) - (keys.down and Vector3.yAxis or Vector3.zero)
-		bv.Velocity = bv.Velocity:Lerp(dir.Magnitude > 0 and dir.Unit * (boosting and BURST or SPEED) or Vector3.zero, SMOOTH)
-		bg.CFrame = CFrame.new(r.Position) * cf.Rotation
-	end)
-end
+ if not flying then return end
+ char = char or LP.Character
+ if not char then return end
 
-UIS.InputBegan:Connect(function(i, gp)
-	if i.KeyCode == Enum.KeyCode.F and not gp then flying = not flying if flying then setup(LP.Character) else teardown() end return end
-	if gp then return end
-	if i.KeyCode == Enum.KeyCode.LeftAlt then boosting = true
-	elseif i.KeyCode == Enum.KeyCode.LeftBracket then SPEED = math.max(20, SPEED - 10)
-	elseif i.KeyCode == Enum.KeyCode.RightBracket then SPEED = math.min(400, SPEED + 10)
-	elseif map[i.KeyCode] then keys[map[i.KeyCode]] = true end
-end)
+ -- KHÔNG dùng WaitForChild ở đây (đang nằm trong RenderStepped, sẽ yield cả frame)
+ local hrp = char:FindFirstChild("HumanoidRootPart")
+ local hum = char:FindFirstChildOfClass("Humanoid")
+ if not hrp or not hum then return end
 
-UIS.InputEnded:Connect(function(i)
-	if i.KeyCode == Enum.KeyCode.LeftAlt then boosting = false end
-	if map[i.KeyCode] then keys[map[i.KeyCode]] = false end
-end)
+ hum.PlatformStand = true
+ hum:ChangeState(Enum.HumanoidStateType.Physics)
 
-LP.CharacterAdded:Connect(function(c) task.wait(1) if flying then setup(c) end end)
-if LP.Character then setup(LP.Character) end
+ if bv then bv:Destroy() end
+ if bg then bg:Destroy() end
+
+ bv = Instance.new("BodyVelocity")
+ bv.MaxForce = Vector3.one * 1e6
+ bv.P        = 1000
+ bv.Velocity = Vector3.zero
+ bv.Parent   = hrp
+
+ bg = Instance.new("BodyGyro")
